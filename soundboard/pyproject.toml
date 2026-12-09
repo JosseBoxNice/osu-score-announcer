@@ -1,0 +1,5 @@
+[tool.basedpyright]
+exclude = [
+    "/home/Joosua/.local/lib/python3.13/site-packages/soundcard"
+]
+reportMissingTypeStubs = "none"
