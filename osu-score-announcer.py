@@ -21,8 +21,8 @@ OSU_CLIENT_SECRET = os.getenv(
 # The Discord channel where scores will be announced.
 CHANNEL_ID = 1579891767937859604
 
-# The osu! player to monitor.
-OSU_USERNAME = "Jore08"
+# The osu! players to monitor.
+OSU_USERNAMES = ["Jore08", "Mtskuz", "d3yy", "Vihorrz", "Ensolenso"]
 
 # How often the bot checks for scores.
 POLL_INTERVAL = 30
@@ -99,7 +99,7 @@ class OsuAPI:
         return self.access_token
 
 
-    async def get_recent_scores(self):
+    async def get_recent_scores(self, username):
         """Fetch recent scores using an osu! username."""
 
         token = await self.get_token()
@@ -111,7 +111,7 @@ class OsuAPI:
         # Look up user directly using @username
         user_url = (
             f"https://osu.ppy.sh/api/v2/users/"
-            f"@{OSU_USERNAME}/{OSU_MODE}"
+            f"@{username}/{OSU_MODE}"
         )
 
         async with self.session.get(
@@ -154,6 +154,51 @@ class OsuAPI:
 
             return await response.json()
 
+    async def get_username(self, user_id: int) -> str:
+        """Return an osu! username from their user ID."""
+
+        token = await self.get_token()
+
+        headers = {
+            "Authorization": f"Bearer {token}"
+        }
+
+        url = f"https://osu.ppy.sh/api/v2/users/{user_id}"
+
+        async with self.session.get(
+            url,
+            headers=headers
+        ) as response:
+
+            if response.status == 404:
+                raise ValueError(f"osu! user not found: {user_id}")
+
+            response.raise_for_status()
+            user = await response.json()
+
+        return user["username"]
+
+    async def get_beatmap_max_combo(self, beatmap_id: int) -> int:
+        """Return the maximum possible combo of a beatmap."""
+
+        token = await self.get_token()
+
+        headers = {
+            "Authorization": f"Bearer {token}"
+        }
+
+        url = f"https://osu.ppy.sh/api/v2/beatmaps/{beatmap_id}"
+
+        async with self.session.get(
+            url,
+            headers=headers
+        ) as response:
+
+            response.raise_for_status()
+            beatmap = await response.json()
+
+        return beatmap["max_combo"]
+
 
 
 osu_api = OsuAPI()
@@ -170,7 +215,7 @@ seen_scores = set()
 initialized = False
 
 
-def format_score(score):
+def format_score(score, username, max_combo):
     """Turn an osu! score into a Discord embed."""
 
     beatmap = score["beatmap"]
@@ -179,6 +224,9 @@ def format_score(score):
     title = beatmapset["title"]
     artist = beatmapset["artist"]
     version = beatmap["version"]
+    difficulty = beatmap["difficulty_rating"]
+
+    user_id = score["user_id"]
 
     pp_value = score["pp"]
 
@@ -204,7 +252,7 @@ def format_score(score):
     embed = discord.Embed(
         title=f"{artist} - {title}",
         url=beatmap_url,
-        description=f"**[{version}]**",
+        description=f"**[{version}] {difficulty:.2f} ★**",
         color=discord.Color.purple()
     )
 
@@ -228,7 +276,7 @@ def format_score(score):
 
     embed.add_field(
         name="Combo",
-        value=f"{combo}x",
+        value=f"{combo}/{max_combo}x",
         inline=True
     )
 
@@ -239,7 +287,7 @@ def format_score(score):
     )
 
     embed.set_footer(
-        text=f"Played by {OSU_USERNAME}"
+        text=f"Played by {username}"
     )
 
     return embed
@@ -253,10 +301,14 @@ async def announce_score(score):
     if channel is None:
         channel = await bot.fetch_channel(CHANNEL_ID)
 
-    embed = format_score(score)
+    username = await osu_api.get_username(score["user_id"])
+
+    max_combo = await osu_api.get_beatmap_max_combo(score["beatmap"]["id"])
+
+    embed = format_score(score, username, max_combo)
 
     await channel.send(
-        content=f"**{OSU_USERNAME}** just completed a map!",
+        content=f"**{username}** just completed a map!",
         embed=embed
     )
 
@@ -270,8 +322,11 @@ async def check_scores():
 
     global initialized
 
+    scores = []
+
     try:
-        scores = await osu_api.get_recent_scores()
+        for username in OSU_USERNAMES:
+            scores += await osu_api.get_recent_scores(username)
 
         # Validate API response
         if not isinstance(scores, list):
